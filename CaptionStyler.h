@@ -6,6 +6,7 @@
 
 #include "AEConfig.h"
 #ifdef AE_OS_WIN
+    #define NOMINMAX
     #include <Windows.h>
 #endif
 #include "entry.h"

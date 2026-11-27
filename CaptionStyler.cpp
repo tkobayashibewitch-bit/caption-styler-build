@@ -187,14 +187,14 @@ std::vector<Rect> DetectLines(const std::vector<float>& alpha, int W, const Rect
     for (;;) {
         int maxH = 0;
         for (const Run& r : runs) maxH = std::max(maxH, r.y1 - r.y0 + 1);
-        int small = -1;
+        int smallIdx = -1;
         for (size_t i = 0; i < runs.size(); ++i)
-            if (runs.size() > 1 && (runs[i].y1 - runs[i].y0 + 1) * 2 < maxH) { small = (int)i; break; }
-        if (small < 0) break;
-        int gapUp   = small > 0 ? runs[small].y0 - runs[small - 1].y1 : INT32_MAX;
-        int gapDown = small + 1 < (int)runs.size() ? runs[small + 1].y0 - runs[small].y1 : INT32_MAX;
-        int other = gapUp <= gapDown ? small - 1 : small + 1;
-        int a = std::min(small, other), b = std::max(small, other);
+            if (runs.size() > 1 && (runs[i].y1 - runs[i].y0 + 1) * 2 < maxH) { smallIdx = (int)i; break; }
+        if (smallIdx < 0) break;
+        int gapUp   = smallIdx > 0 ? runs[smallIdx].y0 - runs[smallIdx - 1].y1 : INT32_MAX;
+        int gapDown = smallIdx + 1 < (int)runs.size() ? runs[smallIdx + 1].y0 - runs[smallIdx].y1 : INT32_MAX;
+        int other = gapUp <= gapDown ? smallIdx - 1 : smallIdx + 1;
+        int a = std::min(smallIdx, other), b = std::max(smallIdx, other);
         runs[a].y1 = runs[b].y1;
         runs.erase(runs.begin() + b);
     }
