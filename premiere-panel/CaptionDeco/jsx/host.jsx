@@ -162,6 +162,36 @@ function csd_stripPrefix(item, body) {
     return false;
 }
 
+function csd_prop(comp, names) {
+    for (var j = 0; j < comp.properties.numItems; j++) {
+        var p = comp.properties[j];
+        for (var n = 0; n < names.length; n++) if (p.displayName === names[n]) return p;
+    }
+    return null;
+}
+
+// Center of the caption text on screen, normalized 0..1, or null when it can't be read.
+// Graphic text = Motion (whole clip) + the text layer's own Position.
+function csd_textCenter(item) {
+    var mx = 0.5, my = 0.5, tx = null, ty = null;
+    for (var i = 0; i < item.components.numItems; i++) {
+        var c = item.components[i];
+        if (c.matchName === "AE.ADBE Motion") {
+            var mp = csd_prop(c, ["Position", "位置"]);
+            if (mp) { var v = mp.getValue(); if (v && v.length === 2) { mx = v[0]; my = v[1]; } }
+        } else if (csd_prop(c, ["Source Text", "ソーステキスト"]) && tx === null) {
+            var tp = csd_prop(c, ["Position", "位置"]);
+            if (tp) { var w = tp.getValue(); if (w && w.length === 2) { tx = w[0]; ty = w[1]; } }
+        }
+    }
+    if (tx === null) return null;
+    if (tx > 2 || ty > 2) {          // some versions report pixels instead of 0..1
+        var fr = csd_seq().getSettings();
+        tx /= fr.videoFrameWidth; ty /= fr.videoFrameHeight;
+    }
+    return [tx + (mx - 0.5), ty + (my - 0.5)];
+}
+
 // args: {srcTrack, dstTrack, plateTrack(-1 = none), mode:"prefix"|"track", stripPrefix,
 //        rules:[{speaker, track, path, x, y, scale, plate, px, py, pscale}]}
 function csd_placeIcons(argStr) {
@@ -170,7 +200,7 @@ function csd_placeIcons(argStr) {
         if (a.dstTrack >= seq.videoTracks.numTracks) throw "アイコン用のトラックがありません。トラックを追加してください";
         var dst = seq.videoTracks[a.dstTrack];
         var plateTr = (a.plateTrack >= 0 && a.plateTrack < seq.videoTracks.numTracks) ? seq.videoTracks[a.plateTrack] : null;
-        var res = { placed: 0, plates: 0, skipped: 0, blocked: 0, stripped: 0, stripFail: 0 };
+        var res = { placed: 0, plates: 0, skipped: 0, blocked: 0, stripped: 0, stripFail: 0, noCenter: 0 };
         var cache = {}, own = {};
         var item = function (path) {
             if (!cache[path]) {
@@ -208,9 +238,14 @@ function csd_placeIcons(argStr) {
                     else if (csd_put(dst, pi, c, rule.x, rule.y, rule.scale)) res.placed++;
                 }
                 if (rule.plate && plateTr) {
-                    var pp = item(rule.plate);
+                    var pp = item(rule.plate), ppx = rule.px, ppy = rule.py;
+                    if (a.plateFollow) {           // center the plate on the caption, px/py = offset
+                        var tc = csd_textCenter(c);
+                        if (tc) { ppx = tc[0] * 100 + rule.pdx; ppy = tc[1] * 100 + rule.pdy; }
+                        else res.noCenter++;
+                    }
                     if (csd_occupied(plateTr, st, en, own)) res.blocked++;
-                    else if (csd_put(plateTr, pp, c, rule.px, rule.py, rule.pscale)) res.plates++;
+                    else if (csd_put(plateTr, pp, c, ppx, ppy, rule.pscale)) res.plates++;
                 }
                 if (a.mode === "prefix" && a.stripPrefix && sp.speaker) {
                     if (csd_stripPrefix(c, sp.body)) res.stripped++; else res.stripFail++;
@@ -218,6 +253,26 @@ function csd_placeIcons(argStr) {
             }
         }
         return csd_ok(res);
+    } catch (e) { return csd_err(e); }
+}
+
+// Moves / resizes every clip of one image on a track at once (fine-tuning after placement).
+// args: {track, path, dx, dy, dscale}  dx/dy in % of the frame, dscale in % points
+function csd_nudge(argStr) {
+    try {
+        var a = csd_parse(argStr), tr = csd_seq().videoTracks[a.track], n = 0;
+        var norm = function (p) { return String(p).replace(/\\/g, "/").toLowerCase(); };
+        for (var i = 0; i < tr.clips.numItems; i++) {
+            var c = tr.clips[i], mp = "";
+            try { mp = c.projectItem.getMediaPath(); } catch (e) {}
+            if (norm(mp) !== norm(a.path)) continue;
+            var m = csd_motion(c); if (!m) continue;
+            var pos = m.properties[0].getValue();
+            m.properties[0].setValue([pos[0] + a.dx / 100, pos[1] + a.dy / 100], true);
+            if (a.dscale) m.properties[1].setValue(Math.max(1, m.properties[1].getValue() + a.dscale), true);
+            n++;
+        }
+        return csd_ok({ moved: n });
     } catch (e) { return csd_err(e); }
 }
 
@@ -273,4 +328,13 @@ function csd_findEffect(item) {
         if (c.matchName === CSD_EFFECT_MATCH || c.displayName === CSD_EFFECT_NAME) return c;
     }
     return null;
+}
+
+// Folder where the panel saves cropped icons
+function csd_iconDir() {
+    try {
+        var f = new Folder(Folder.myDocuments.fsName + "/CaptionDeco/icons");
+        if (!f.exists) f.create();
+        return csd_ok({ path: f.fsName });
+    } catch (e) { return csd_err(e); }
 }
