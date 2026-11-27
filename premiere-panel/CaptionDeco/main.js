@@ -20,7 +20,9 @@
   function key(mode, id) { return mode + ":" + id; }
   function rule(mode, id) {
     var k = key(mode, id);
-    if (!rules[k]) rules[k] = { path: "", x: 12, y: 85, scale: 100 };
+    if (!rules[k]) rules[k] = {};
+    var d = { path: "", x: 12, y: 85, scale: 25, plate: "", px: 50, py: 85, pscale: 100 };
+    for (var f in d) if (rules[k][f] === undefined) rules[k][f] = d[f];
     return rules[k];
   }
 
@@ -28,9 +30,10 @@
     return call("csd_listTracks").then(function (r) {
       if (!r.ok) return log(r.error);
       tracks = r.tracks;
-      ["srcTrack", "dstTrack"].forEach(function (id) {
+      ["srcTrack", "dstTrack", "plateTrack"].forEach(function (id) {
         var sel = $(id), prev = sel.value;
         sel.innerHTML = "";
+        if (id === "plateTrack") { var n = document.createElement("option"); n.value = -1; n.textContent = "使わない"; sel.appendChild(n); }
         tracks.forEach(function (t) {
           var o = document.createElement("option");
           o.value = t.index; o.textContent = "V" + (t.index + 1) + "  (" + t.clips + "クリップ)";
@@ -51,23 +54,27 @@
       var div = document.createElement("div"); div.className = "rule";
       div.innerHTML =
         '<div class="row"><span class="name"></span><span class="dim cnt"></span></div>' +
-        '<div class="row"><img alt=""><button class="pick">画像を選ぶ</button><span class="dim file"></span></div>' +
-        '<div class="row">X <input type="number" class="x" step="0.5"> Y <input type="number" class="y" step="0.5"> 大きさ <input type="number" class="s" step="1"> %</div>';
+        '<div class="row">アイコン <img alt="" class="i-img"><button class="pick" data-f="path" data-img="i-img" data-file="i-file">画像を選ぶ</button><span class="dim i-file"></span></div>' +
+        '<div class="row">X <input type="number" data-f="x" step="0.5"> Y <input type="number" data-f="y" step="0.5"> 大きさ <input type="number" data-f="scale" step="1"> %</div>' +
+        '<div class="row">座布団 <img alt="" class="p-img"><button class="pick" data-f="plate" data-img="p-img" data-file="p-file">画像を選ぶ</button><span class="dim p-file"></span></div>' +
+        '<div class="row">X <input type="number" data-f="px" step="0.5"> Y <input type="number" data-f="py" step="0.5"> 大きさ <input type="number" data-f="pscale" step="1"> %</div>';
       div.querySelector(".name").textContent = it.label;
       div.querySelector(".cnt").textContent = it.count != null ? it.count + "件" : "";
-      var img = div.querySelector("img"), file = div.querySelector(".file");
-      function showPath() {
-        file.textContent = r.path ? r.path.split(/[\\/]/).pop() : "未設定";
-        img.src = r.path ? "file:///" + r.path.replace(/\\/g, "/").replace(/^\/+/, "") : "";
-      }
-      showPath();
-      div.querySelector(".pick").onclick = function () {
-        var res = window.cep.fs.showOpenDialogEx(false, false, "アイコン画像", "", ["png", "jpg", "jpeg", "psd"]);
-        if (res.data && res.data.length) { r.path = res.data[0]; saveRules(); showPath(); }
-      };
-      [["x", "x"], ["y", "y"], ["s", "scale"]].forEach(function (p) {
-        var inp = div.querySelector("." + p[0]); inp.value = r[p[1]];
-        inp.onchange = function () { r[p[1]] = parseFloat(inp.value) || 0; saveRules(); };
+      Array.prototype.forEach.call(div.querySelectorAll(".pick"), function (btn) {
+        var f = btn.dataset.f, img = div.querySelector("." + btn.dataset.img), file = div.querySelector("." + btn.dataset.file);
+        function show() {
+          file.textContent = r[f] ? r[f].split(/[\\/]/).pop() : "未設定";
+          img.src = r[f] ? "file:///" + r[f].replace(/\\/g, "/").replace(/^\/+/, "") : "";
+        }
+        show();
+        btn.onclick = function () {
+          var res = window.cep.fs.showOpenDialogEx(false, false, "画像を選ぶ", "", ["png", "jpg", "jpeg", "psd"]);
+          if (res.data && res.data.length) { r[f] = res.data[0]; saveRules(); show(); }
+        };
+      });
+      Array.prototype.forEach.call(div.querySelectorAll("input[data-f]"), function (inp) {
+        var f = inp.dataset.f; inp.value = r[f];
+        inp.onchange = function () { r[f] = parseFloat(inp.value) || 0; saveRules(); };
       });
       box.appendChild(div);
     });
@@ -99,25 +106,33 @@
     });
   };
 
+  function pack(r, o) {
+    ["path", "x", "y", "scale", "plate", "px", "py", "pscale"].forEach(function (f) { o[f] = r[f]; });
+    return o;
+  }
+
   $("btnPlace").onclick = function () {
     var mode = $("mode").value, dst = parseInt($("dstTrack").value, 10), list = [];
     if (mode === "prefix") {
-      lastSpeakers.forEach(function (s) { var r = rule("prefix", s.speaker); list.push({ speaker: s.speaker, path: r.path, x: r.x, y: r.y, scale: r.scale }); });
+      lastSpeakers.forEach(function (s) { var r = rule("prefix", s.speaker); list.push(pack(r, { speaker: s.speaker })); });
       if (!list.length) return log("先に「話者を読み取る」を押してください");
     } else {
       tracks.forEach(function (t) {
         if (t.index === dst || !t.graphics) return;
         var r = rule("track", "V" + (t.index + 1));
-        if (r.path) list.push({ track: t.index, path: r.path, x: r.x, y: r.y, scale: r.scale });
+        if (r.path || r.plate) list.push(pack(r, { track: t.index }));
       });
     }
     var src = parseInt($("srcTrack").value, 10);
-    if (mode === "prefix" && src === dst) return log("テロップと同じトラックには置けません");
+    var plate = parseInt($("plateTrack").value, 10);
+    if (mode === "prefix" && (src === dst || src === plate)) return log("テロップと同じトラックには置けません");
+    if (plate >= 0 && plate === dst) return log("アイコンと座布団は別のトラックを選んでください");
     log("配置しています…");
-    call("csd_placeIcons", JSON.stringify({ mode: mode, srcTrack: src, dstTrack: dst, stripPrefix: $("strip").checked, rules: list }))
+    call("csd_placeIcons", JSON.stringify({ mode: mode, srcTrack: src, dstTrack: dst, plateTrack: plate, stripPrefix: $("strip").checked, rules: list }))
       .then(function (r) {
         if (!r.ok) return log(r.error);
-        var msg = r.placed + "件のアイコンを配置しました";
+        var msg = "アイコン " + r.placed + "件、座布団 " + r.plates + "件を配置しました";
+        if (r.blocked) msg += "\n配置先に映像などがあったため " + r.blocked + "件は上書きせずスキップしました";
         if (r.skipped) msg += "（画像未設定などで " + r.skipped + "件スキップ）";
         if (r.stripFail) msg += "\n名前の削除に失敗: " + r.stripFail + "件（手で消してください）";
         log(msg);

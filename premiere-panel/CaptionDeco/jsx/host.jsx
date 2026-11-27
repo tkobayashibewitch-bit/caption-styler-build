@@ -104,6 +104,33 @@ function csd_motion(item) {
     return null;
 }
 
+// True when [st, en) on the track holds a clip we did not place (video, other graphics...).
+// We never overwrite those: the user would lose footage.
+function csd_occupied(track, st, en, ownPaths) {
+    for (var i = 0; i < track.clips.numItems; i++) {
+        var c = track.clips[i];
+        if (c.end.seconds <= st + 0.0005 || c.start.seconds >= en - 0.0005) continue;
+        var mp = "";
+        try { mp = c.projectItem.getMediaPath(); } catch (e) {}
+        if (!ownPaths[String(mp).replace(/\\/g, "/").toLowerCase()]) return true;
+    }
+    return false;
+}
+
+function csd_put(track, pi, c, x, y, scale) {
+    var st = c.start.seconds;
+    track.overwriteClip(pi, st);
+    var ni = csd_itemAt(track, st);
+    if (!ni) return false;
+    ni.end = c.end;
+    var m = csd_motion(ni);
+    if (m) {
+        m.properties[0].setValue([x / 100, y / 100], true);   // Position (normalized)
+        m.properties[1].setValue(scale, true);                // Scale
+    }
+    return true;
+}
+
 function csd_itemAt(track, startSec) {
     for (var i = 0; i < track.clips.numItems; i++) {
         var c = track.clips[i];
@@ -135,13 +162,29 @@ function csd_stripPrefix(item, body) {
     return false;
 }
 
-// args: {srcTrack, dstTrack, mode:"prefix"|"track", stripPrefix, rules:[{speaker, track, path, x, y, scale}]}
+// args: {srcTrack, dstTrack, plateTrack(-1 = none), mode:"prefix"|"track", stripPrefix,
+//        rules:[{speaker, track, path, x, y, scale, plate, px, py, pscale}]}
 function csd_placeIcons(argStr) {
     try {
         var a = csd_parse(argStr), seq = csd_seq();
         if (a.dstTrack >= seq.videoTracks.numTracks) throw "アイコン用のトラックがありません。トラックを追加してください";
         var dst = seq.videoTracks[a.dstTrack];
-        var placed = 0, skipped = 0, stripped = 0, stripFail = 0, cache = {};
+        var plateTr = (a.plateTrack >= 0 && a.plateTrack < seq.videoTracks.numTracks) ? seq.videoTracks[a.plateTrack] : null;
+        var res = { placed: 0, plates: 0, skipped: 0, blocked: 0, stripped: 0, stripFail: 0 };
+        var cache = {}, own = {};
+        var item = function (path) {
+            if (!cache[path]) {
+                cache[path] = csd_iconItem(path);
+                own[String(cache[path].getMediaPath()).replace(/\\/g, "/").toLowerCase()] = true;
+            }
+            return cache[path];
+        };
+        // register every file already in our bin as "ours" so re-runs can overwrite them
+        var bin = csd_bin();
+        for (var b = 0; b < bin.children.numItems; b++) {
+            try { own[String(bin.children[b].getMediaPath()).replace(/\\/g, "/").toLowerCase()] = true; } catch (e) {}
+        }
+
         var srcTracks = [];
         if (a.mode === "track") { for (var r = 0; r < a.rules.length; r++) srcTracks.push(a.rules[r].track); }
         else srcTracks.push(a.srcTrack);
@@ -157,25 +200,24 @@ function csd_placeIcons(argStr) {
                     var rr = a.rules[q];
                     if (a.mode === "track" ? rr.track === srcTracks[s] : rr.speaker === sp.speaker) { rule = rr; break; }
                 }
-                if (!rule || !rule.path) { skipped++; continue; }
-                var pi = cache[rule.path] || (cache[rule.path] = csd_iconItem(rule.path));
-                var st = c.start.seconds;
-                dst.overwriteClip(pi, st);
-                var ni = csd_itemAt(dst, st);
-                if (!ni) { skipped++; continue; }
-                ni.end = c.end;
-                var m = csd_motion(ni);
-                if (m) {
-                    m.properties[0].setValue([rule.x / 100, rule.y / 100], true);   // Position (normalized)
-                    m.properties[1].setValue(rule.scale, true);                     // Scale
+                if (!rule || (!rule.path && !rule.plate)) { res.skipped++; continue; }
+                var st = c.start.seconds, en = c.end.seconds;
+                if (rule.path) {
+                    var pi = item(rule.path);
+                    if (csd_occupied(dst, st, en, own)) res.blocked++;
+                    else if (csd_put(dst, pi, c, rule.x, rule.y, rule.scale)) res.placed++;
                 }
-                placed++;
+                if (rule.plate && plateTr) {
+                    var pp = item(rule.plate);
+                    if (csd_occupied(plateTr, st, en, own)) res.blocked++;
+                    else if (csd_put(plateTr, pp, c, rule.px, rule.py, rule.pscale)) res.plates++;
+                }
                 if (a.mode === "prefix" && a.stripPrefix && sp.speaker) {
-                    if (csd_stripPrefix(c, sp.body)) stripped++; else stripFail++;
+                    if (csd_stripPrefix(c, sp.body)) res.stripped++; else res.stripFail++;
                 }
             }
         }
-        return csd_ok({ placed: placed, skipped: skipped, stripped: stripped, stripFail: stripFail });
+        return csd_ok(res);
     } catch (e) { return csd_err(e); }
 }
 
