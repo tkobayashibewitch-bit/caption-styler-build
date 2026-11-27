@@ -1,5 +1,6 @@
-// Caption Styler v0.1
-// One effect on one text layer: up to 3 outlines, drop shadow, background box.
+// Caption Styler v1.1
+// One effect on one text layer (After Effects) or graphic clip (Premiere Pro):
+// up to 3 outlines, drop shadow, background box (whole caption or one per line).
 //
 // How it works
 //   1. Expand the output buffer (FRAME_SETUP) so outlines/shadow/box fit outside the text.
@@ -17,6 +18,7 @@
 #include <vector>
 #include <cmath>
 #include <algorithm>
+#include <cstdint>
 
 namespace {
 
@@ -25,7 +27,7 @@ struct Stroke { bool on; float r, g, b; float width; };
 struct Settings {
     Stroke stroke[NUM_STROKES];
     bool  shOn;  float shR, shG, shB, shOpacity, shDistance, shAngleDeg, shSoftness;
-    bool  bxOn;  float bxR, bxG, bxB, bxOpacity, bxPadX, bxPadY, bxRound;
+    bool  bxOn;  float bxR, bxG, bxB, bxOpacity, bxPadX, bxPadY, bxRound; int bxMode;
     float scale; // downsample factor (1 = full res)
 };
 
@@ -58,6 +60,7 @@ void ReadSettings(PF_InData* in_data, PF_ParamDef* params[], Settings& s)
     s.bxPadX    = (float)params[CS_BX_PAD_X]->u.fs_d.value * s.scale;
     s.bxPadY    = (float)params[CS_BX_PAD_Y]->u.fs_d.value * s.scale;
     s.bxRound   = (float)params[CS_BX_ROUND]->u.fs_d.value * s.scale;
+    s.bxMode    = (int)params[CS_BX_MODE]->u.pd.value;
 }
 
 float TotalStrokeWidth(const Settings& s)
@@ -159,6 +162,67 @@ void GaussLikeBlur(std::vector<float>& buf, int W, int H, float softness)
 
 inline float Clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
 
+// ---------- line detection (per-line background box) ----------
+struct Rect { int x0, y0, x1, y1; };   // inclusive glyph bounds
+
+// Splits the glyph rows into text lines. Rows with no ink separate runs; runs that are much
+// shorter than the tallest one (a line of only "ー", the halves of "二", stray dots) are merged
+// into their nearest neighbour so they don't get a box of their own.
+std::vector<Rect> DetectLines(const std::vector<float>& alpha, int W, const Rect& bb)
+{
+    struct Run { int y0, y1; };
+    std::vector<Run> runs;
+    int start = -1;
+    for (int y = bb.y0; y <= bb.y1 + 1; ++y) {
+        bool ink = false;
+        if (y <= bb.y1) {
+            const float* row = &alpha[(size_t)y * W];
+            for (int x = bb.x0; x <= bb.x1; ++x) if (row[x] > 0.03f) { ink = true; break; }
+        }
+        if (ink && start < 0) start = y;
+        if (!ink && start >= 0) { runs.push_back({ start, y - 1 }); start = -1; }
+    }
+    if (runs.empty()) return { bb };
+
+    for (;;) {
+        int maxH = 0;
+        for (const Run& r : runs) maxH = std::max(maxH, r.y1 - r.y0 + 1);
+        int small = -1;
+        for (size_t i = 0; i < runs.size(); ++i)
+            if (runs.size() > 1 && (runs[i].y1 - runs[i].y0 + 1) * 2 < maxH) { small = (int)i; break; }
+        if (small < 0) break;
+        int gapUp   = small > 0 ? runs[small].y0 - runs[small - 1].y1 : INT32_MAX;
+        int gapDown = small + 1 < (int)runs.size() ? runs[small + 1].y0 - runs[small].y1 : INT32_MAX;
+        int other = gapUp <= gapDown ? small - 1 : small + 1;
+        int a = std::min(small, other), b = std::max(small, other);
+        runs[a].y1 = runs[b].y1;
+        runs.erase(runs.begin() + b);
+    }
+
+    std::vector<Rect> lines;
+    for (const Run& r : runs) {
+        Rect l = { INT32_MAX, r.y0, -1, r.y1 };
+        for (int y = r.y0; y <= r.y1; ++y) {
+            const float* row = &alpha[(size_t)y * W];
+            for (int x = bb.x0; x <= bb.x1; ++x)
+                if (row[x] > 0.03f) { l.x0 = std::min(l.x0, x); l.x1 = std::max(l.x1, x); }
+        }
+        if (l.x1 >= 0) lines.push_back(l);
+    }
+    if (lines.empty()) lines.push_back(bb);
+    return lines;
+}
+
+// Rounded-rect coverage (antialiased), 0..1
+inline float BoxCoverage(float px, float py, float cx, float cy, float hx, float hy, float rad)
+{
+    float qx = std::fabs(px - cx) - (hx - rad);
+    float qy = std::fabs(py - cy) - (hy - rad);
+    float ox2 = std::max(qx, 0.0f), oy2 = std::max(qy, 0.0f);
+    float sd = std::sqrt(ox2 * ox2 + oy2 * oy2) + std::min(std::max(qx, qy), 0.0f) - rad;
+    return Clamp01(0.5f - sd);
+}
+
 // ---------- pixel traits ----------
 template <typename P> struct Traits;
 template <> struct Traits<PF_Pixel8>  { typedef A_u_char  T; static float Max() { return 255.0f; } };
@@ -170,40 +234,56 @@ inline P* PixelAt(PF_EffectWorld* w, int x, int y)
     return reinterpret_cast<P*>(reinterpret_cast<char*>(w->data) + (size_t)y * w->rowbytes) + x;
 }
 
+// All heavy work is limited to the glyph bounds plus the styling margin. In After Effects the
+// output buffer is expanded to just that size anyway; in Premiere Pro every clip is a full
+// frame (buffer expansion is not supported there), so this keeps 4K timelines responsive.
 template <typename P>
 PF_Err RenderT(const Settings& s, PF_EffectWorld* input, PF_EffectWorld* output)
 {
     const float MX = Traits<P>::Max();
-    const int W = output->width, H = output->height;
+    const int OW = output->width, OH = output->height;
     const int inW = input->width, inH = input->height;
-    const int ox = std::max(0, (W - inW) / 2), oy = std::max(0, (H - inH) / 2);
-    const size_t N = (size_t)W * H;
+    const int ox = std::max(0, (OW - inW) / 2), oy = std::max(0, (OH - inH) / 2);
 
-    // 1. text alpha in output space + bounds
-    std::vector<float> alpha(N, 0.0f);
-    int minX = W, minY = H, maxX = -1, maxY = -1;
+    // clear the whole output; only the styled region is written below
+    for (int y = 0; y < OH; ++y) {
+        P* o = PixelAt<P>(output, 0, y);
+        for (int x = 0; x < OW; ++x) { o[x].alpha = o[x].red = o[x].green = o[x].blue = 0; }
+    }
+
+    // 1. glyph bounds in output space
+    int minX = OW, minY = OH, maxX = -1, maxY = -1;
     for (int y = 0; y < inH; ++y) {
-        int yy = y + oy; if (yy >= H) break;
+        int yy = y + oy; if (yy >= OH) break;
         P* row = PixelAt<P>(input, 0, y);
         for (int x = 0; x < inW; ++x) {
-            int xx = x + ox; if (xx >= W) break;
-            float a = row[x].alpha / MX;
-            alpha[(size_t)yy * W + xx] = a;
-            if (a > 0.03f) {
+            int xx = x + ox; if (xx >= OW) break;
+            if (row[x].alpha / MX > 0.03f) {
                 minX = std::min(minX, xx); maxX = std::max(maxX, xx);
                 minY = std::min(minY, yy); maxY = std::max(maxY, yy);
             }
         }
     }
+    if (maxX < 0) return PF_Err_NONE;   // empty layer
 
-    // empty layer -> clear output
-    if (maxX < 0) {
-        for (int y = 0; y < H; ++y) {
-            P* o = PixelAt<P>(output, 0, y);
-            for (int x = 0; x < W; ++x) { o[x].alpha = o[x].red = o[x].green = o[x].blue = 0; }
+    // working region = bounds + margin, clipped to the output
+    const int pad = ComputePad(s);
+    const int rx0 = std::max(0, minX - pad), ry0 = std::max(0, minY - pad);
+    const int rx1 = std::min(OW - 1, maxX + pad), ry1 = std::min(OH - 1, maxY + pad);
+    const int W = rx1 - rx0 + 1, H = ry1 - ry0 + 1;
+    const size_t N = (size_t)W * H;
+
+    // text alpha in region space
+    std::vector<float> alpha(N, 0.0f);
+    for (int y = 0; y < H; ++y) {
+        int iy = y + ry0 - oy; if (iy < 0 || iy >= inH) continue;
+        P* row = PixelAt<P>(input, 0, iy);
+        for (int x = 0; x < W; ++x) {
+            int ix = x + rx0 - ox; if (ix < 0 || ix >= inW) continue;
+            alpha[(size_t)y * W + x] = row[ix].alpha / MX;
         }
-        return PF_Err_NONE;
     }
+    const Rect bb = { minX - rx0, minY - ry0, maxX - rx0, maxY - ry0 };
 
     // 2. distance field (only needed when some stroke is on)
     const float total = TotalStrokeWidth(s);
@@ -222,11 +302,24 @@ PF_Err RenderT(const Settings& s, PF_EffectWorld* input, PF_EffectWorld* output)
         }
     }
 
-    // box geometry
-    const float cx = (minX + maxX + 1) * 0.5f, cy = (minY + maxY + 1) * 0.5f;
-    const float hx = (maxX - minX + 1) * 0.5f + total + s.bxPadX;
-    const float hy = (maxY - minY + 1) * 0.5f + total + s.bxPadY;
-    const float rad = std::min(s.bxRound, std::min(hx, hy));
+    // box geometry: one box around everything, or one per text line
+    struct Box { float cx, cy, hx, hy, rad; int x0, y0, x1, y1; };
+    std::vector<Box> boxes;
+    if (s.bxOn && s.bxOpacity > 0) {
+        std::vector<Rect> rects;
+        if (s.bxMode == BOX_MODE_LINES) rects = DetectLines(alpha, W, bb);
+        else rects.push_back(bb);
+        for (const Rect& r : rects) {
+            Box b;
+            b.cx = (r.x0 + r.x1 + 1) * 0.5f; b.cy = (r.y0 + r.y1 + 1) * 0.5f;
+            b.hx = (r.x1 - r.x0 + 1) * 0.5f + total + s.bxPadX;
+            b.hy = (r.y1 - r.y0 + 1) * 0.5f + total + s.bxPadY;
+            b.rad = std::min(s.bxRound, std::min(b.hx, b.hy));
+            b.x0 = std::max(0, (int)std::floor(b.cx - b.hx) - 1); b.x1 = std::min(W - 1, (int)std::ceil(b.cx + b.hx) + 1);
+            b.y0 = std::max(0, (int)std::floor(b.cy - b.hy) - 1); b.y1 = std::min(H - 1, (int)std::ceil(b.cy + b.hy) + 1);
+            boxes.push_back(b);
+        }
+    }
 
     // 3. styled layer (premultiplied float RGBA): box, rings outer->inner, text
     std::vector<float> R(N), G(N), B(N), A(N);
@@ -235,12 +328,14 @@ PF_Err RenderT(const Settings& s, PF_EffectWorld* input, PF_EffectWorld* output)
             size_t i = (size_t)y * W + x;
             float r = 0, g = 0, b = 0, a = 0;
 
-            if (s.bxOn && s.bxOpacity > 0) {
-                float qx = std::fabs(x + 0.5f - cx) - (hx - rad);
-                float qy = std::fabs(y + 0.5f - cy) - (hy - rad);
-                float ox2 = std::max(qx, 0.0f), oy2 = std::max(qy, 0.0f);
-                float sd = std::sqrt(ox2 * ox2 + oy2 * oy2) + std::min(std::max(qx, qy), 0.0f) - rad;
-                float cov = Clamp01(0.5f - sd) * s.bxOpacity;
+            if (!boxes.empty()) {
+                // overlapping line boxes merge into one shape (max), never darken
+                float cov = 0;
+                for (const Box& bx : boxes) {
+                    if (x < bx.x0 || x > bx.x1 || y < bx.y0 || y > bx.y1) continue;
+                    cov = std::max(cov, BoxCoverage(x + 0.5f, y + 0.5f, bx.cx, bx.cy, bx.hx, bx.hy, bx.rad));
+                }
+                cov *= s.bxOpacity;
                 r = s.bxR * cov; g = s.bxG * cov; b = s.bxB * cov; a = cov;
             }
 
@@ -256,7 +351,7 @@ PF_Err RenderT(const Settings& s, PF_EffectWorld* input, PF_EffectWorld* output)
                 }
             }
 
-            int ix = x - ox, iy = y - oy;
+            int ix = x + rx0 - ox, iy = y + ry0 - oy;
             if (ix >= 0 && iy >= 0 && ix < inW && iy < inH) {
                 const P& p = *PixelAt<P>(input, ix, iy);
                 float fa = p.alpha / MX;
@@ -294,7 +389,7 @@ PF_Err RenderT(const Settings& s, PF_EffectWorld* input, PF_EffectWorld* output)
 
     // 5. write out (straight alpha)
     for (int y = 0; y < H; ++y) {
-        P* o = PixelAt<P>(output, 0, y);
+        P* o = PixelAt<P>(output, rx0, y + ry0);
         for (int x = 0; x < W; ++x) {
             size_t i = (size_t)y * W + x;
             float r = R[i], g = G[i], b = B[i], a = A[i];
@@ -367,6 +462,7 @@ PF_Err ParamsSetup(PF_InData* in_data, PF_OutData* out_data)
     AEFX_CLR_STRUCT(def); PF_ADD_FLOAT_SLIDERX("Padding X", 0, 1000, 0, 120, 28, PF_Precision_TENTHS, 0, 0, DID_BX_PAD_X);
     AEFX_CLR_STRUCT(def); PF_ADD_FLOAT_SLIDERX("Padding Y", 0, 1000, 0, 120, 16, PF_Precision_TENTHS, 0, 0, DID_BX_PAD_Y);
     AEFX_CLR_STRUCT(def); PF_ADD_FLOAT_SLIDERX("Roundness", 0, 1000, 0, 100, 12, PF_Precision_TENTHS, 0, 0, DID_BX_ROUND);
+    AEFX_CLR_STRUCT(def); PF_ADD_POPUP("Box Shape", 2, BOX_MODE_BLOCK, "Whole caption|Each line", DID_BX_MODE);
     AEFX_CLR_STRUCT(def); PF_END_TOPIC(DID_BX_END);
 
     out_data->num_params = CS_NUM_PARAMS;

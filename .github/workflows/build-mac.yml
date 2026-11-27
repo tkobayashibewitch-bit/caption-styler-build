@@ -1,7 +1,7 @@
 name: Build Caption Styler (Mac)
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
   workflow_dispatch:
 permissions:
   contents: write
@@ -29,5 +29,6 @@ jobs:
           git clean -fdxq
           cp /tmp/CaptionStyler_mac.zip .
           git add CaptionStyler_mac.zip
-          git commit -m "Mac build ${GITHUB_SHA}"
-          git push -f origin build-output
+          git commit -m "Mac build ${GITHUB_SHA} (${GITHUB_REF_NAME})"
+          OUT=build-output; [ "${GITHUB_REF_NAME}" = "main" ] || OUT=build-output-test
+          git push -f origin HEAD:$OUT

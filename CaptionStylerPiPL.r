@@ -22,7 +22,7 @@ resource 'PiPL' (16000) {
 #endif
 		AE_PiPL_Version { 2, 0 },
 		AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
-		AE_Effect_Version { 525825 },             /* PF_VERSION(1,0,0,RELEASE,1) */
+		AE_Effect_Version { 558593 },             /* PF_VERSION(1,1,0,RELEASE,1) */
 		AE_Effect_Info_Flags { 0 },
 		AE_Effect_Global_OutFlags { 0x02000200 },  /* DEEP_COLOR_AWARE | I_EXPAND_BUFFER */
 		AE_Effect_Global_OutFlags_2 { 0x08000000 },/* SUPPORTS_THREADED_RENDERING */

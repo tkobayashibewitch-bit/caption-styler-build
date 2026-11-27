@@ -20,10 +20,10 @@
 #define PLUGIN_NAME        "Caption Styler"
 #define PLUGIN_MATCH_NAME  "TKB CaptionStyler"
 #define PLUGIN_CATEGORY    "Caption Styler"
-#define PLUGIN_DESCRIPTION "Multi-stroke captions, drop shadow and background box on a single text layer."
+#define PLUGIN_DESCRIPTION "Multi-stroke captions, drop shadow and background box (whole block or per line). Works in After Effects and Premiere Pro."
 
 #define MAJOR_VERSION   1
-#define MINOR_VERSION   0
+#define MINOR_VERSION   1
 #define BUG_VERSION     0
 #define STAGE_VERSION   PF_Stage_RELEASE
 #define BUILD_VERSION   1
@@ -54,10 +54,13 @@ enum {
     CS_BX_PAD_X,
     CS_BX_PAD_Y,
     CS_BX_ROUND,
+    CS_BX_MODE,
     CS_BX_END,
 
     CS_NUM_PARAMS
 };
+
+enum { BOX_MODE_BLOCK = 1, BOX_MODE_LINES = 2 };   // popup values are 1-based
 
 enum { STK_TOPIC = 0, STK_ON, STK_COLOR, STK_WIDTH, STK_END };
 
@@ -69,7 +72,8 @@ enum {
     DID_SH_TOPIC = 200, DID_SH_ON, DID_SH_COLOR, DID_SH_OPACITY, DID_SH_DISTANCE,
     DID_SH_ANGLE, DID_SH_SOFTNESS, DID_SH_END,
     DID_BX_TOPIC = 300, DID_BX_ON, DID_BX_COLOR, DID_BX_OPACITY, DID_BX_PAD_X,
-    DID_BX_PAD_Y, DID_BX_ROUND, DID_BX_END
+    DID_BX_PAD_Y, DID_BX_ROUND, DID_BX_END,
+    DID_BX_MODE = 320   // added in v1.1
 };
 
 extern "C" {
