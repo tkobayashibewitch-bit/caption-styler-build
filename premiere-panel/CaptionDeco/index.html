@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>Caption Deco</title>
+<style>
+  :root { --bg:#232323; --panel:#2d2d2d; --line:#3d3d3d; --text:#d6d6d6; --dim:#8f8f8f; --accent:#2d8ceb; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:10px; background:var(--bg); color:var(--text); font:12px/1.5 "Yu Gothic UI","Hiragino Sans",sans-serif; }
+  h2 { font-size:12px; margin:14px 0 6px; color:#fff; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:8px; margin-bottom:10px; }
+  label { display:block; margin:4px 0; }
+  select, input { background:#1b1b1b; color:var(--text); border:1px solid var(--line); border-radius:3px; padding:3px 4px; font:inherit; }
+  input[type=number] { width:56px; }
+  button { background:#3a3a3a; color:#fff; border:1px solid #555; border-radius:3px; padding:4px 10px; font:inherit; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); width:100%; padding:7px; margin-top:6px; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .rule { border-top:1px solid var(--line); padding:6px 0; }
+  .rule:first-child { border-top:none; }
+  .rule .name { font-weight:bold; min-width:70px; }
+  .rule img { width:28px; height:28px; object-fit:cover; border-radius:50%; background:#111; }
+  .dim { color:var(--dim); }
+  #log { white-space:pre-wrap; color:var(--dim); min-height:1.5em; }
+  .hidden { display:none; }
+</style></head>
+<body>
+  <section>
+    <h2 style="margin-top:0">1. 座布団・フチを全テロップに</h2>
+    <div class="dim">Caption Styler を設定したテロップを1つ選んでから押すと、同じトラックの全テロップに同じ設定を適用します。</div>
+    <button class="primary" id="btnStyler">選択中の設定を全テロップに適用</button>
+  </section>
+
+  <section>
+    <h2 style="margin-top:0">2. 話者アイコンを一括配置</h2>
+    <label>話者の見分け方
+      <select id="mode">
+        <option value="prefix">テロップ先頭の名前（例「佐藤：こんにちは」）</option>
+        <option value="track">トラックごと（V2=佐藤、V3=田中）</option>
+      </select>
+    </label>
+    <div id="prefixOpts">
+      <label>テロップのトラック <select id="srcTrack"></select></label>
+      <label><input type="checkbox" id="strip" checked> 配置後に「佐藤：」の部分を消す（試験機能）</label>
+    </div>
+    <label>アイコンを置くトラック <select id="dstTrack"></select></label>
+    <div class="row"><button id="btnScan">話者を読み取る</button><button id="btnRefresh">トラック更新</button></div>
+    <div id="rules" style="margin-top:6px"></div>
+    <div class="dim">位置は画面の左上を0%、右下を100%とした中心位置です。</div>
+    <button class="primary" id="btnPlace">アイコンを配置</button>
+  </section>
+  <div id="log"></div>
+<script src="main.js"></script>
+</body></html>
