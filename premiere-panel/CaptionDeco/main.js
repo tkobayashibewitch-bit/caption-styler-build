@@ -21,8 +21,7 @@
   function rule(mode, id) {
     var k = key(mode, id);
     if (!rules[k]) rules[k] = {};
-    var d = { path: "", x: 12, y: 85, scale: 25, plate: "", px: 50, py: 85, pscale: 100, pdx: 0, pdy: 0,
-      crop: false, zoom: 100, fx: 0, fy: 0, bg: "#3c82e6", border: "#ffffff", bw: 6, iconOut: "" };
+    var d = { path: "", x: 12, y: 85, scale: 25, plate: "", px: 50, py: 85, pscale: 100, pdx: 0, pdy: 0 };
     for (var f in d) if (rules[k][f] === undefined) rules[k][f] = d[f];
     return rules[k];
   }
@@ -57,13 +56,6 @@
         '<div class="row"><span class="name"></span><span class="dim cnt"></span></div>' +
         '<div class="row">アイコン <img alt="" class="i-img"><button class="pick" data-f="path" data-img="i-img" data-file="i-file">画像を選ぶ</button><span class="dim i-file"></span></div>' +
         '<div class="row">X <input type="number" data-f="x" step="0.5"> Y <input type="number" data-f="y" step="0.5"> 大きさ <input type="number" data-f="scale" step="1"> %</div>' +
-        '<div class="sub"><label><input type="checkbox" data-f="crop"> 丸く切り抜いて枠を付ける</label>' +
-        '<div class="row crop-opts"><canvas class="prev" width="112" height="112"></canvas><div>' +
-        '<div>顔の大きさ <input type="range" min="50" max="300" data-f="zoom"></div>' +
-        '<div>左右 <input type="range" min="-50" max="50" data-f="fx"></div>' +
-        '<div>上下 <input type="range" min="-50" max="50" data-f="fy"></div>' +
-        '<div>背景 <input type="color" data-f="bg"> 枠 <input type="color" data-f="border"> 太さ <input type="number" data-f="bw" min="0" max="40" style="width:44px"></div>' +
-        '</div></div></div>' +
         '<div class="row">座布団 <img alt="" class="p-img"><button class="pick" data-f="plate" data-img="p-img" data-file="p-file">画像を選ぶ</button><span class="dim p-file"></span></div>' +
         '<div class="row p-abs">X <input type="number" data-f="px" step="0.5"> Y <input type="number" data-f="py" step="0.5"> 大きさ <input type="number" data-f="pscale" step="1"> %</div>' +
         '<div class="row p-rel">ずらす X <input type="number" data-f="pdx" step="0.5"> Y <input type="number" data-f="pdy" step="0.5"> 大きさ <input type="number" data-f="pscale" step="1"> %</div>' +
@@ -85,13 +77,10 @@
           if (res.data && res.data.length) { r[f] = res.data[0]; saveRules(); show(); }
         };
       });
-      var canvas = div.querySelector("canvas.prev");
       function refresh() {
-        div.querySelector(".crop-opts").classList.toggle("hidden", !r.crop);
         var follow = $("plateFollow").checked;
         div.querySelector(".p-abs").classList.toggle("hidden", follow);
         div.querySelector(".p-rel").classList.toggle("hidden", !follow);
-        if (r.crop) drawIcon(r, canvas);
       }
       div._refresh = refresh;
       Array.prototype.forEach.call(div.querySelectorAll("input[data-f]"), function (inp) {
@@ -109,7 +98,7 @@
       Array.prototype.forEach.call(div.querySelectorAll(".nudge button"), function (btn) {
         btn.onclick = function () {
           var d = btn.dataset.d.split(",").map(Number), which = div.querySelector(".ntarget").value;
-          var path = which === "icon" ? (r.crop ? r.iconOut : r.path) : r.plate;
+          var path = which === "icon" ? r.path : r.plate;
           var track = parseInt($(which === "icon" ? "dstTrack" : "plateTrack").value, 10);
           if (!path || track < 0) return log("先に配置してください");
           var step = 0.5;
@@ -130,7 +119,7 @@
     });
   }
 
-  // ---- round icon: load via base64 so the canvas can be exported ----
+  // thumbnails load via base64 (works without file:// access)
   var imgCache = {};
   function loadImage(path) {
     if (imgCache[path]) return imgCache[path];
@@ -143,34 +132,6 @@
     });
     return imgCache[path];
   }
-  function paintIcon(r, im, cv) {
-    var S = cv.width, ctx = cv.getContext("2d"), bw = Math.max(0, r.bw) * S / 256;
-    ctx.clearRect(0, 0, S, S);
-    ctx.save(); ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2 - bw / 2, 0, Math.PI * 2); ctx.clip();
-    ctx.fillStyle = r.bg; ctx.fillRect(0, 0, S, S);
-    var z = r.zoom / 100, base = S / Math.max(im.width, im.height), w = im.width * base * z, h = im.height * base * z;
-    ctx.drawImage(im, (S - w) / 2 + r.fx / 100 * S, (S - h) / 2 + r.fy / 100 * S, w, h);
-    ctx.restore();
-    if (bw > 0) { ctx.lineWidth = bw; ctx.strokeStyle = r.border; ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2 - bw / 2, 0, Math.PI * 2); ctx.stroke(); }
-  }
-  function drawIcon(r, cv) {
-    if (!r.path) { cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); return; }
-    loadImage(r.path).then(function (im) { paintIcon(r, im, cv); }, log);
-  }
-  function hash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); }
-  // writes the cropped icon as a 512px PNG and returns its path
-  function exportIcon(r, dir) {
-    return loadImage(r.path).then(function (im) {
-      var cv = document.createElement("canvas"); cv.width = cv.height = 512; paintIcon(r, im, cv);
-      var sig = [r.path, r.zoom, r.fx, r.fy, r.bg, r.border, r.bw].join("|");
-      var out = dir + "/icon_" + hash(sig) + ".png";
-      var wr = window.cep.fs.writeFile(out, cv.toDataURL("image/png").split(",")[1], window.cep.encoding.Base64);
-      if (wr.err) throw "アイコンを保存できません: " + out;
-      r.iconOut = out; saveRules();
-      return out;
-    });
-  }
-
   function renderTrackRules() {
     var dst = parseInt($("dstTrack").value, 10);
     renderRules(tracks.filter(function (t) { return t.index !== dst && t.graphics > 0; })
@@ -201,8 +162,7 @@
   };
 
   function pack(r, o) {
-    ["path", "x", "y", "scale", "plate", "px", "py", "pscale", "pdx", "pdy", "crop"].forEach(function (f) { o[f] = r[f]; });
-    o._rule = r;
+    ["path", "x", "y", "scale", "plate", "px", "py", "pscale", "pdx", "pdy"].forEach(function (f) { o[f] = r[f]; });
     return o;
   }
 
@@ -223,12 +183,8 @@
     if (mode === "prefix" && (src === dst || src === plate)) return log("テロップと同じトラックには置けません");
     if (plate >= 0 && plate === dst) return log("アイコンと座布団は別のトラックを選んでください");
     log("配置しています…");
-    var needCrop = list.filter(function (o) { return o.crop && o.path; });
-    var prep = needCrop.length ? call("csd_iconDir").then(function (d) {
-      if (!d.ok) throw d.error;
-      return Promise.all(needCrop.map(function (o) { return exportIcon(o._rule, d.path).then(function (p) { o.path = p; }); }));
-    }) : Promise.resolve();
-    prep.then(function () { list.forEach(function (o) { delete o._rule; }); return call("csd_placeIcons", JSON.stringify({ mode: mode, srcTrack: src, dstTrack: dst, plateTrack: plate, plateFollow: $("plateFollow").checked, stripPrefix: $("strip").checked, rules: list })); })
+    var prep = Promise.resolve();
+    prep.then(function () { return call("csd_placeIcons", JSON.stringify({ mode: mode, srcTrack: src, dstTrack: dst, plateTrack: plate, plateFollow: $("plateFollow").checked, stripPrefix: $("strip").checked, rules: list })); })
       .then(function (r) {
         if (!r.ok) return log(r.error);
         var msg = "アイコン " + r.placed + "件、座布団 " + r.plates + "件を配置しました";

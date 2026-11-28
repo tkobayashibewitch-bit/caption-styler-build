@@ -330,11 +330,3 @@ function csd_findEffect(item) {
     return null;
 }
 
-// Folder where the panel saves cropped icons
-function csd_iconDir() {
-    try {
-        var f = new Folder(Folder.myDocuments.fsName + "/CaptionDeco/icons");
-        if (!f.exists) f.create();
-        return csd_ok({ path: f.fsName });
-    } catch (e) { return csd_err(e); }
-}
