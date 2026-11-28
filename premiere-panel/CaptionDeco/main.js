@@ -3,7 +3,7 @@
   var cep = window.__adobe_cep__;
   var $ = function (id) { return document.getElementById(id); };
   var STORE = "captionDeco.rules.v1";
-  var tracks = [], rules = loadRules();
+  var tracks = [], rules = loadRules(), frame = { w: 1920, h: 1080 };
 
   function call(fn, arg) {
     return new Promise(function (resolve) {
@@ -29,7 +29,7 @@
   function fillTracks() {
     return call("csd_listTracks").then(function (r) {
       if (!r.ok) return log(r.error);
-      tracks = r.tracks;
+      tracks = r.tracks; if (r.frameW) frame = { w: r.frameW, h: r.frameH };
       ["srcTrack", "dstTrack", "plateTrack"].forEach(function (id) {
         var sel = $(id), prev = sel.value;
         sel.innerHTML = "";
@@ -132,6 +132,35 @@
     });
     return imgCache[path];
   }
+  // Finds the plate's inner text area (the longest run of one flat, opaque colour through the
+  // middle) and returns how far its center is from the image center, in image pixels.
+  var innerCache = {};
+  function plateInner(path) {
+    if (innerCache[path]) return innerCache[path];
+    innerCache[path] = loadImage(path).then(function (im) {
+      var cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height;
+      var ctx = cv.getContext("2d"); ctx.drawImage(im, 0, 0);
+      var d = ctx.getImageData(0, 0, im.width, im.height).data, W = im.width, H = im.height;
+      function px(x, y) { var i = (y * W + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; }
+      function longest(get, n) {
+        var best = [0, 0], start = 0, ref = null;
+        for (var i = 0; i <= n; i++) {
+          var p = i < n ? get(i) : null;
+          var same = p && ref && p[3] > 200 && Math.abs(p[0] - ref[0]) + Math.abs(p[1] - ref[1]) + Math.abs(p[2] - ref[2]) < 60;
+          if (!same) {
+            if (ref && i - start > best[1] - best[0]) best = [start, i];
+            start = i; ref = p && p[3] > 200 ? p : null;
+          }
+        }
+        return best;
+      }
+      var y = Math.round(H / 2), rx = longest(function (x) { return px(x, y); }, W);
+      var cx = Math.round((rx[0] + rx[1]) / 2), ry = longest(function (yy) { return px(cx, yy); }, H);
+      return { dx: (rx[0] + rx[1]) / 2 - W / 2, dy: (ry[0] + ry[1]) / 2 - H / 2, w: rx[1] - rx[0], imgW: W };
+    });
+    return innerCache[path];
+  }
+
   function renderTrackRules() {
     var dst = parseInt($("dstTrack").value, 10);
     renderRules(tracks.filter(function (t) { return t.index !== dst && t.graphics > 0; })
@@ -183,7 +212,15 @@
     if (mode === "prefix" && (src === dst || src === plate)) return log("テロップと同じトラックには置けません");
     if (plate >= 0 && plate === dst) return log("アイコンと座布団は別のトラックを選んでください");
     log("配置しています…");
-    var prep = Promise.resolve();
+    var prep = Promise.all(list.map(function (o) {
+      o.adx = 0; o.ady = 0;
+      if (!o.plate || !$("plateFollow").checked || !$("innerCenter").checked) return null;
+      return plateInner(o.plate).then(function (q) {
+        // move the plate the opposite way so its inner area's center lands on the caption center
+        o.adx = -q.dx * (o.pscale / 100) / frame.w * 100;
+        o.ady = -q.dy * (o.pscale / 100) / frame.h * 100;
+      }, function () {});
+    }));
     prep.then(function () { return call("csd_placeIcons", JSON.stringify({ mode: mode, srcTrack: src, dstTrack: dst, plateTrack: plate, plateFollow: $("plateFollow").checked, stripPrefix: $("strip").checked, rules: list })); })
       .then(function (r) {
         if (!r.ok) return log(r.error);

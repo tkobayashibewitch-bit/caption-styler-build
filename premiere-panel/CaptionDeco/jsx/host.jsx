@@ -47,7 +47,8 @@ function csd_listTracks() {
             for (var i = 0; i < tr.clips.numItems; i++) if (csd_isGraphic(tr.clips[i])) n++;
             out.push({ index: t, name: tr.name, graphics: n, clips: tr.clips.numItems });
         }
-        return csd_ok({ tracks: out, fps: 1 / seq.getSettings().videoFrameRate.seconds });
+        var st = seq.getSettings();
+        return csd_ok({ tracks: out, frameW: st.videoFrameWidth, frameH: st.videoFrameHeight });
     } catch (e) { return csd_err(e); }
 }
 
@@ -241,7 +242,7 @@ function csd_placeIcons(argStr) {
                     var pp = item(rule.plate), ppx = rule.px, ppy = rule.py;
                     if (a.plateFollow) {           // center the plate on the caption, px/py = offset
                         var tc = csd_textCenter(c);
-                        if (tc) { ppx = tc[0] * 100 + rule.pdx; ppy = tc[1] * 100 + rule.pdy; }
+                        if (tc) { ppx = tc[0] * 100 + rule.pdx + (rule.adx || 0); ppy = tc[1] * 100 + rule.pdy + (rule.ady || 0); }
                         else res.noCenter++;
                     }
                     if (csd_occupied(plateTr, st, en, own)) res.blocked++;
