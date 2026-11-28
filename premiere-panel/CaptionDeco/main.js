@@ -78,7 +78,7 @@
         };
       });
       function refresh() {
-        var follow = $("plateFollow").checked;
+        var follow = $("plateMode").value === "follow";
         div.querySelector(".p-abs").classList.toggle("hidden", follow);
         div.querySelector(".p-rel").classList.toggle("hidden", !follow);
       }
@@ -106,7 +106,7 @@
             .then(function (res) {
               if (!res.ok) return log(res.error);
               if (which === "icon") { r.x += d[0] * step; r.y += d[1] * step; r.scale += d[2]; }
-              else if ($("plateFollow").checked) { r.pdx += d[0] * step; r.pdy += d[1] * step; r.pscale += d[2]; }
+              else if ($("plateMode").value === "follow") { r.pdx += d[0] * step; r.pdy += d[1] * step; r.pscale += d[2]; }
               else { r.px += d[0] * step; r.py += d[1] * step; r.pscale += d[2]; }
               saveRules();
               Array.prototype.forEach.call(div.querySelectorAll("input[data-f]"), function (inp) { if (inp.type === "number") inp.value = r[inp.dataset.f]; });
@@ -176,7 +176,7 @@
   };
   $("dstTrack").onchange = function () { $("dstTrack").dataset.touched = "1"; if ($("mode").value === "track") renderTrackRules(); };
   $("btnRefresh").onclick = fillTracks;
-  $("plateFollow").onchange = function () {
+  $("plateMode").onchange = function () {
     Array.prototype.forEach.call(document.querySelectorAll(".rule"), function (d) { if (d._refresh) d._refresh(); });
   };
 
@@ -213,15 +213,14 @@
     if (plate >= 0 && plate === dst) return log("アイコンと座布団は別のトラックを選んでください");
     log("配置しています…");
     var prep = Promise.all(list.map(function (o) {
-      o.adx = 0; o.ady = 0;
-      if (!o.plate || !$("plateFollow").checked || !$("innerCenter").checked) return null;
+      o.inx = 0; o.iny = 0;   // inner-area center minus image center, in % of the frame
+      if (!o.plate || !$("innerCenter").checked) return null;
       return plateInner(o.plate).then(function (q) {
-        // move the plate the opposite way so its inner area's center lands on the caption center
-        o.adx = -q.dx * (o.pscale / 100) / frame.w * 100;
-        o.ady = -q.dy * (o.pscale / 100) / frame.h * 100;
+        o.inx = q.dx * (o.pscale / 100) / frame.w * 100;
+        o.iny = q.dy * (o.pscale / 100) / frame.h * 100;
       }, function () {});
     }));
-    prep.then(function () { return call("csd_placeIcons", JSON.stringify({ mode: mode, srcTrack: src, dstTrack: dst, plateTrack: plate, plateFollow: $("plateFollow").checked, stripPrefix: $("strip").checked, rules: list })); })
+    prep.then(function () { return call("csd_placeIcons", JSON.stringify({ mode: mode, srcTrack: src, dstTrack: dst, plateTrack: plate, plateMode: $("plateMode").value, stripPrefix: $("strip").checked, rules: list })); })
       .then(function (r) {
         if (!r.ok) return log(r.error);
         var msg = "アイコン " + r.placed + "件、座布団 " + r.plates + "件を配置しました";

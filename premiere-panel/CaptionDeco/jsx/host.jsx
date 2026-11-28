@@ -193,6 +193,12 @@ function csd_textCenter(item) {
     return [tx + (mx - 0.5), ty + (my - 0.5)];
 }
 
+function csd_moveCaption(item, dx, dy) {
+    var m = csd_motion(item); if (!m) return;
+    var p = m.properties[0].getValue();
+    m.properties[0].setValue([p[0] + dx, p[1] + dy], true);
+}
+
 // args: {srcTrack, dstTrack, plateTrack(-1 = none), mode:"prefix"|"track", stripPrefix,
 //        rules:[{speaker, track, path, x, y, scale, plate, px, py, pscale}]}
 function csd_placeIcons(argStr) {
@@ -240,13 +246,22 @@ function csd_placeIcons(argStr) {
                 }
                 if (rule.plate && plateTr) {
                     var pp = item(rule.plate), ppx = rule.px, ppy = rule.py;
-                    if (a.plateFollow) {           // center the plate on the caption, px/py = offset
-                        var tc = csd_textCenter(c);
-                        if (tc) { ppx = tc[0] * 100 + rule.pdx + (rule.adx || 0); ppy = tc[1] * 100 + rule.pdy + (rule.ady || 0); }
+                    var inx = rule.inx || 0, iny = rule.iny || 0;
+                    var tc = csd_textCenter(c);
+                    if (a.plateMode === "follow") {
+                        // plate moves so its inner area's center lands on the caption center
+                        if (tc) { ppx = tc[0] * 100 + rule.pdx - inx; ppy = tc[1] * 100 + rule.pdy - iny; }
                         else res.noCenter++;
                     }
-                    if (csd_occupied(plateTr, st, en, own)) res.blocked++;
-                    else if (csd_put(plateTr, pp, c, ppx, ppy, rule.pscale)) res.plates++;
+                    if (csd_occupied(plateTr, st, en, own)) { res.blocked++; }
+                    else if (csd_put(plateTr, pp, c, ppx, ppy, rule.pscale)) {
+                        res.plates++;
+                        if (a.plateMode !== "follow") {
+                            // plate stays put; move the caption into the inner area's center
+                            if (tc) csd_moveCaption(c, (ppx + inx) / 100 - tc[0] + rule.pdx / 100, (ppy + iny) / 100 - tc[1] + rule.pdy / 100);
+                            else res.noCenter++;
+                        }
+                    }
                 }
                 if (a.mode === "prefix" && a.stripPrefix && sp.speaker) {
                     if (csd_stripPrefix(c, sp.body)) res.stripped++; else res.stripFail++;
